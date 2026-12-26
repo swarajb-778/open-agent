@@ -499,6 +499,26 @@ describe('chat workspace', () => {
       expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/style'))).toHaveLength(1);
     });
 
+    it('waits for a new style to save before the last answer can be regenerated', async () => {
+      let finishSave!: (response: Response) => void;
+      mockApi((url) => {
+        if (url.endsWith('/style')) return new Promise<Response>((resolve) => { finishSave = resolve; });
+        return url === '/api/conversation/chat-1/messages'
+          ? ok({ messages: [{ id: 'm1', role: 'user', content: 'Hello' }, { id: 'm2', role: 'assistant', content: 'Hi' }] })
+          : undefined;
+      });
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      expect(await screen.findByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument();
+      await waitFor(() => expect(stylePicker()).toBeEnabled());
+
+      await user.selectOptions(stylePicker(), 'Detailed');
+      expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
+
+      await act(async () => finishSave(ok({ conversation: { ...styledChats[0], style: 'detailed' } })));
+      expect(screen.getByRole('button', { name: 'Regenerate answer' })).toBeInTheDocument();
+    });
+
     it('keeps a newly saved style when an older response for the chat arrives afterwards', async () => {
       let finishRefresh!: (response: Response) => void;
       mockApi((url, init) => {

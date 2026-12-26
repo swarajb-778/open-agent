@@ -594,7 +594,7 @@ export function ChatPage() {
           <MessageList
             messages={messages}
             loading={messagesLoading}
-            busy={busy}
+            busy={busy || Boolean(pendingStyle)}
             activeTools={activeTools}
             onSuggestion={applySuggestion}
             onRegenerate={regenerate}
