@@ -9,13 +9,23 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
   server:
     build: ./server
     env_file: ./server/.env
     environment:
       MONGO_URI: mongodb://mongo:27017/chat
+      REDIS_URL: redis://redis:6379
     depends_on:
       mongo:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   client:

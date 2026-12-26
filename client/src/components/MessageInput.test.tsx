@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { FormEvent } from 'react';
+import userEvent from '@testing-library/user-event';
+import { useState, type FormEvent } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageInput } from './MessageInput.tsx';
 
@@ -9,6 +10,61 @@ describe('MessageInput', () => {
     render(<MessageInput value="Hello" busy={false} onChange={() => undefined} onSubmit={onSubmit} />);
     return { input: screen.getByRole('textbox', { name: 'Message' }), onSubmit };
   }
+
+  it('shows the formatted counter from 3,500 trimmed characters', () => {
+    const props = { busy: false, onChange: vi.fn(), onSubmit: vi.fn() };
+    const { rerender } = render(<MessageInput {...props} value={`  ${'a'.repeat(3499)}  `} />);
+    const input = screen.getByRole('textbox');
+    expect(input).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(/\/ 4,000/)).not.toBeInTheDocument();
+
+    rerender(<MessageInput {...props} value={'a'.repeat(3500)} />);
+    expect(input).toHaveAccessibleDescription('3,500 / 4,000');
+    rerender(<MessageInput {...props} value={`  ${'a'.repeat(3620)}  `} />);
+    expect(input).toHaveAccessibleDescription('3,620 / 4,000');
+  });
+
+  it('keeps an oversized paste, blocks sending and recovers at the limit', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault());
+    function Composer() {
+      const [value, setValue] = useState('');
+      return <MessageInput value={value} busy={false} onChange={setValue} onSubmit={onSubmit} />;
+    }
+
+    const { container } = render(<Composer />);
+    const input = screen.getByRole('textbox');
+    const send = screen.getByRole('button', { name: 'Send message' });
+    const live = container.querySelector('[aria-live="polite"]');
+    expect(live).toBeEmptyDOMElement();
+    const pasted = 'a'.repeat(3999) + '😀bc';
+    await user.click(input);
+    await user.paste(pasted);
+    expect(input).toHaveValue(pasted);
+    expect(input).toHaveAccessibleDescription('4,002 / 4,000 · Remove 2 characters.');
+    expect(screen.getByText(/Remove 2 characters/)).toHaveClass('text-danger');
+    expect(live).toHaveTextContent('Message exceeds the character limit.');
+    expect(send).toBeDisabled();
+    await user.click(send);
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.keyboard('{Backspace}');
+    expect(input).toHaveAccessibleDescription('4,001 / 4,000 · Remove 1 character.');
+    expect(live).toHaveTextContent('Message exceeds the character limit.');
+    await user.keyboard('{Backspace}');
+    expect(input).toHaveAccessibleDescription('4,000 / 4,000');
+    expect(live).toHaveTextContent('Message is back within the character limit.');
+    expect(send).toBeEnabled();
+    await user.keyboard('{Enter}');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: 'a'.repeat(3999) } });
+    expect(input).toHaveAccessibleDescription('3,999 / 4,000');
+    await user.click(send);
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+  });
 
   it('does not submit Enter while text composition is active', () => {
     const { input, onSubmit } = renderInput();

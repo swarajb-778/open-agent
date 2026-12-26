@@ -1,6 +1,33 @@
+import { isIP } from 'node:net';
 import 'dotenv/config';
 
 type NodeEnvironment = 'development' | 'test' | 'production';
+
+/**
+ * Parses TRUSTED_PROXIES: empty means trust no proxy (forwarding headers are
+ * ignored), a small integer means that many trusted hops, otherwise a comma
+ * list of trusted proxy IPs/CIDRs. Returns undefined when invalid.
+ */
+export function parseTrustedProxies(raw: string | undefined): false | number | string[] | undefined {
+  const value = raw?.trim();
+  if (!value) return false;
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    return hops >= 1 && hops <= 10 ? hops : undefined;
+  }
+  const entries = value.split(',').map((entry) => entry.trim()).filter(Boolean);
+  const valid = entries.length > 0 && entries.every((entry) => {
+    const [address, prefix, ...rest] = entry.split('/');
+    if (rest.length > 0 || !address) return false;
+    const version = isIP(address);
+    if (!version) return false;
+    if (prefix === undefined) return true;
+    if (!/^\d+$/.test(prefix)) return false;
+    const bits = Number(prefix);
+    return bits >= 0 && bits <= (version === 4 ? 32 : 128);
+  });
+  return valid ? entries : undefined;
+}
 
 function readConfig() {
   const missing: string[] = [];
@@ -9,6 +36,7 @@ function readConfig() {
   const mongoUri = process.env.MONGO_URI;
   const accessSecret = process.env.JWT_ACCESS_SECRET;
   const refreshSecret = process.env.JWT_REFRESH_SECRET;
+  const redisUrl = process.env.REDIS_URL?.trim() || 'redis://localhost:6379';
   const cohereApiKey = process.env.COHERE_API_KEY;
   const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || undefined;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || undefined;
@@ -30,6 +58,14 @@ function readConfig() {
   }
   if (accessSecret && refreshSecret && accessSecret === refreshSecret) {
     missing.push('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must differ');
+  }
+  const trustedProxies = parseTrustedProxies(process.env.TRUSTED_PROXIES);
+  if (trustedProxies === undefined) {
+    missing.push('TRUSTED_PROXIES must be a hop count (1-10) or a comma list of proxy IPs/CIDRs');
+  }
+  const parsedRedisUrl = URL.parse(redisUrl);
+  if (!parsedRedisUrl || !['redis:', 'rediss:'].includes(parsedRedisUrl.protocol)) {
+    missing.push('REDIS_URL must be a redis:// or rediss:// URL');
   }
   if (nodeEnv !== 'test' && !cohereApiKey) missing.push('COHERE_API_KEY');
   if (Boolean(googleClientId) !== Boolean(googleClientSecret)) {
@@ -55,6 +91,8 @@ function readConfig() {
     nodeEnv: nodeEnv as NodeEnvironment,
     port,
     mongoUri: mongoUri!,
+    redisUrl,
+    trustedProxies: trustedProxies ?? false,
     jwtAccessSecret: accessSecret!,
     jwtRefreshSecret: refreshSecret!,
     cohereApiKey,

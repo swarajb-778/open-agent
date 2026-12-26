@@ -24,6 +24,7 @@ function renderMessages(messages: Message[]) {
       busy={false}
       activeTools={[]}
       onSuggestion={vi.fn()}
+      onRegenerate={vi.fn()}
     />,
   );
 }

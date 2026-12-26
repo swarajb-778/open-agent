@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useRef, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import type { SpeechRecognitionStatus } from '../hooks/useSpeechRecognition.ts';
 import { Icon } from './Icon.tsx';
 
@@ -19,6 +19,8 @@ type Props = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
+const MESSAGE_LIMIT = 4_000;
+
 const LISTENING_BARS = [
   { height: 'h-3', delay: '0ms' },
   { height: 'h-5', delay: '150ms' },
@@ -28,6 +30,23 @@ const LISTENING_BARS = [
 ] as const;
 
 export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit }: Props) {
+  const counterId = useId();
+  const length = Array.from(value.trim()).length;
+  const showCounter = length >= 3_500;
+  const excess = length - MESSAGE_LIMIT;
+  const overLimit = excess > 0;
+  const announcement = useRef<HTMLSpanElement>(null);
+  const wasOverLimit = useRef(overLimit);
+
+  // Keep the live region quiet while the visible count changes within the same range.
+  useEffect(() => {
+    if (wasOverLimit.current === overLimit || !announcement.current) return;
+    wasOverLimit.current = overLimit;
+    announcement.current.textContent = overLimit
+      ? 'Message exceeds the character limit.'
+      : 'Message is back within the character limit.';
+  }, [overLimit]);
+
   const voiceStatus = voice?.status ?? 'idle';
   const isListening = voiceStatus === 'listening';
   const isProcessing = voiceStatus === 'processing';
@@ -70,7 +89,7 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
       event.preventDefault();
       if (voiceStatus === 'listening') {
         voice?.stop();
-      } else if (voiceStatus === 'processing') {
+      } else if (isProcessing || overLimit) {
         return;
       } else {
         event.currentTarget.form?.requestSubmit();
@@ -94,9 +113,17 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
           {isListening ? 'Listening…' : 'Processing…'}
         </p>
       )}
-      <form onSubmit={onSubmit}
+      <span ref={announcement} className="sr-only" aria-live="polite" />
+      {showCounter && (
+        <p id={counterId} className={`mx-auto mb-2 max-w-3xl px-2 text-right text-sm ${overLimit ? 'text-danger' : 'text-muted'}`}>
+          {length.toLocaleString('en-US')} / {MESSAGE_LIMIT.toLocaleString('en-US')}
+          {overLimit && ` · Remove ${excess.toLocaleString('en-US')} ${excess === 1 ? 'character' : 'characters'}.`}
+        </p>
+      )}
+      <form onSubmit={overLimit ? (event) => event.preventDefault() : onSubmit}
         className="mx-auto flex max-w-3xl items-end gap-3 rounded-panel bg-surface py-2.5 pl-6 pr-2.5 -outline-offset-2 has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-accent">
         <textarea ref={setTextareaRef} aria-label="Message" value={value} readOnly={isVoiceActive}
+          aria-describedby={showCounter ? counterId : undefined}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown} rows={1} placeholder="Message QuietChat…"
           className="field-sizing-content max-h-48 min-h-11 flex-1 resize-none border-0 bg-transparent py-2.5 leading-6 text-text outline-none placeholder:text-muted focus-visible:outline-none" />
@@ -135,7 +162,7 @@ export function MessageInput({ value, busy, inputRef, voice, onChange, onSubmit 
               )}
             </button>
           )}
-          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !value.trim()}
+          <button type="submit" aria-label="Send message" disabled={busy || isVoiceActive || !length || overLimit}
             className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-text transition-colors hover:bg-accent-hover disabled:opacity-40">
             <Icon name="arrow-up" />
           </button>

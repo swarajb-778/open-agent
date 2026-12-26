@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthContext.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { IconButton } from '../components/IconButton.tsx';
 import { ThemeToggle } from '../components/ThemeToggle.tsx';
+import { passwordStrength } from '../utils/passwordStrength.ts';
 
 type Props = { mode: 'login' | 'register' };
 
@@ -125,7 +126,7 @@ export function AuthPage({ mode }: Props) {
             <Field
               label="Password"
               error={fieldErrors.password}
-              hint={registerMode ? 'At least 8 characters' : undefined}
+              hint={registerMode && <PasswordHints password={password} name={name} email={email} />}
               required
               type={showPassword ? 'text' : 'password'}
               minLength={registerMode ? 8 : 1}
@@ -175,19 +176,60 @@ export function AuthPage({ mode }: Props) {
   );
 }
 
+function PasswordHints({ password, name, email }: { password: string; name: string; email: string }) {
+  const result = passwordStrength(password, name, email);
+  const hints = [
+    ['At least 8 characters', result.minimum],
+    ['12 or more characters (recommended)', result.recommended],
+    ['Avoid your name', result.avoidsName],
+    ['Avoid the part of your email before @', result.avoidsEmail],
+  ] as const;
+
+  return (
+    <div>
+      <ul className="space-y-1" aria-label="Password hints">
+        {hints.map(([text, met]) => {
+          const pending = !password || met === null;
+          return (
+            <li key={text} className="flex items-start gap-2">
+              <span aria-hidden="true" className={met && !pending ? 'text-accent' : 'text-muted'}>
+                {pending ? '○' : met ? '✓' : '✗'}
+              </span>
+              <span>
+                <span className="sr-only">{pending ? '' : met ? 'Met: ' : 'Not met: '}</span>
+                {text}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="font-medium text-text [&:not(:empty)]:mt-2"
+      >
+        {password && `Password strength: ${result.label}`}
+        {result.common && ' · Try a less common password.'}
+      </p>
+    </div>
+  );
+}
+
 type FieldProps = ComponentProps<'input'> & {
   label: string;
   error?: string;
-  hint?: string;
+  hint?: ReactNode;
   warning?: string;
   trailing?: ReactNode;
 };
 
 function Field({ label, error, hint, warning, trailing, ...input }: FieldProps) {
   const id = useId();
-  const note = error || hint;
   const describedBy =
-    [note ? `${id}-note` : '', warning ? `${id}-warning` : ''].filter(Boolean).join(' ') || undefined;
+    [error ? `${id}-error` : '', hint ? `${id}-note` : '', warning ? `${id}-warning` : '']
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <div>
       <label htmlFor={id} className="mb-2 block text-[13px] font-medium text-muted">
@@ -203,10 +245,15 @@ function Field({ label, error, hint, warning, trailing, ...input }: FieldProps) 
         />
         {trailing && <div className="absolute inset-y-0 right-2 flex items-center">{trailing}</div>}
       </div>
-      {note && (
-        <p id={`${id}-note`} className={`mt-2 text-xs ${error ? 'text-danger' : 'text-muted'}`}>
-          {note}
+      {error && (
+        <p id={`${id}-error`} className="mt-2 text-xs text-danger">
+          {error}
         </p>
+      )}
+      {hint && (
+        <div id={`${id}-note`} className="mt-2 text-xs text-muted">
+          {hint}
+        </div>
       )}
       {warning && (
         <p id={`${id}-warning`} aria-live="polite" className="mt-2 text-xs text-muted">

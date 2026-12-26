@@ -10,6 +10,12 @@ import { authController as defaultAuthController } from './controller/auth.contr
 import { ChatController } from './controller/chat.controller.js';
 import type { AuthController } from './controller/auth.controller.js';
 import { ToolController } from './controller/tool.controller.js';
+import {
+  AUTH_RATE_LIMIT,
+  GENERATION_RATE_LIMIT,
+  createApiRateLimit,
+} from './middleware/apiRateLimit.middleware.js';
+import type { RateLimitStore } from './middleware/apiRateLimit.middleware.js';
 import { errorMiddleware } from './middleware/error.middleware.js';
 import { notFoundMiddleware } from './middleware/notFound.middleware.js';
 import { createRequestId } from './middleware/requestId.middleware.js';
@@ -30,8 +36,13 @@ export function createApp(deps: {
   buildAgent?: typeof buildAgent;
   buildTitleAgent?: typeof buildTitleAgent;
   authController?: AuthController;
+  rateLimitStore?: RateLimitStore;
+  trustedProxies?: false | number | string[];
 } = {}) {
   const app = express();
+  // Only the explicitly configured proxies are trusted; by default forwarding
+  // headers are ignored, so clients cannot spoof their rate-limit identity.
+  app.set('trust proxy', deps.trustedProxies ?? config.trustedProxies);
   const buildReplyAgent = deps.buildAgent ?? buildAgent;
   const defaultAgent = lazy(() => buildReplyAgent());
   // Custom settings get their own agent for that reply, so the shared default agent never changes.
@@ -42,17 +53,27 @@ export function createApp(deps: {
   const getTitleAgent = lazy(() => (deps.buildTitleAgent ?? buildTitleAgent)());
   app.use(createRequestId({ logRequests: config.nodeEnv !== 'test' }));
   app.use(helmet());
-  app.use(express.json({ limit: '100kb' }));
-  app.use(cookieParser());
-  app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
-  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
-  app.use('/api/tools', createToolRouter(new ToolController(tools)));
+  // Registered before the rate limiter, so health checks are never limited.
   app.get('/api/health', (_req, res) => {
     if (mongoose.connection.readyState !== mongoose.STATES.connected) {
       return sendError(res, 503, 'DATABASE_UNAVAILABLE', 'Service is temporarily unavailable');
     }
     return sendSuccess(res, 200, 'Service is healthy', { status: 'ok' });
   });
+  // Rate limiting runs before JSON parsing, so oversized or malformed bodies
+  // still count against the quota. Costly generation and auth routes have
+  // separate, tighter quotas in addition to the general API quota.
+  if (deps.rateLimitStore) {
+    const store = deps.rateLimitStore;
+    app.use('/api/conversation', createApiRateLimit({ store, limit: GENERATION_RATE_LIMIT, keyPrefix: 'generation', methods: ['POST'] }));
+    app.use('/api/auth', createApiRateLimit({ store, limit: AUTH_RATE_LIMIT, keyPrefix: 'auth', methods: ['POST'] }));
+    app.use('/api', createApiRateLimit({ store }));
+  }
+  app.use(express.json({ limit: '100kb' }));
+  app.use(cookieParser());
+  app.use('/api/auth', createAuthRouter(deps.authController ?? defaultAuthController));
+  app.use('/api/conversation', createChatRouter(new ChatController(getAgent, getTitleAgent)));
+  app.use('/api/tools', createToolRouter(new ToolController(tools)));
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);
   return app;
